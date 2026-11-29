@@ -64,10 +64,10 @@ def analyze(input_path: Path, output_dir: Path, min_group: int = 100):
             fig, axes = plt.subplots(1, 2, figsize=(12, 6), layout="constrained")
             for ax, table, val, title in [(axes[0], cells, "crashes", "Crash counts"), (axes[1], cells[cells.crashes >= min_group], "injury_share", f"Injury share (n ≥ {min_group})")]:
                 if not table.empty:
-                    sc = ax.scatter(table.lon, table.lat, c=table[val] * (100 if val == "injury_share" else 1), cmap="plasma", s=18, marker="s")
+                    sc = ax.scatter(table.lon, table.lat, c=table[val] * (100 if val == "injury_share" else 1), cmap="viridis", s=18, marker="s")
                     fig.colorbar(sc, ax=ax, label="Injury share (%)" if val == "injury_share" else "Crashes")
                 ax.set-title(title); ax.set_xlabel("Longitude"); ax.set_ylabel("Latitude"); ax.set_aspect("equal")
-            fig.suptitle("Reported Chicago crashes by location")
-            fig.savefig(output_dir / "location_maps.png", dpi=300)
+            fig.suptitle("Approximate location cells")
+            fig.savefig(output_dir / "location_patterns.png", dpi=300)
             plt.close(fig)
     return summary

@@ -72,6 +72,17 @@ def main() -> None:
     risk.add_argument("--output-dir", type=Path, default=Path("outputs/risk"))
     risk.add_argument("--forecast-days", type=int, default=30)
 
+    analysis = commands.add_parser("analyze", help="generate descriptive tables and plots")
+    analysis.add_argument("--input", type=Path, default=Path("data/processed/crashes_model.csv"))
+    analysis.add_argument("--output-dir", type=Path, default=Path("outputs/eda"))
+    analysis.add_argument("--min-group", type=int, default=100, help="minimum group size for summary tables")
+
+    integrated = commands.add_parser("integrate", help="aggregate local people and vehicle CSVs for descriptive analysis")
+    integrated.add_argument("--people", type=Path, default=Path("data/raw/people.csv"))
+    integrated.add_argument("--vehicles", type=Path, default=Path("data/raw/vehicles.csv"))
+    integrated.add_argument("--crashes", type=Path, default=Path("data/raw/crashes.csv"))
+    integrated.add_argument("--output-dir", type=Path, default=Path("outputs/integrated"))
+
     args = parser.parse_args()
     if args.command == "download":
         count = download_crashes(args.output, args.start_date, args.end_date, args.page_size)
@@ -98,6 +109,14 @@ def main() -> None:
         )
         print(f"Saved {count:,} traffic exposure rows to {args.output}")
         print(f"Saved community boundaries to {args.boundaries_output}")
+    elif args.command == "analyze":
+        from crashlens.analysis import analyze
+        summary = analyze(args.input, args.output_dir, args.min_group)
+        print(f"Analyzed {summary['rows']:,} crashes, Saved descriptive tables and plots to {args.output_dir}")
+    elif args.command == "integrate":
+        from crashlens.integrated import integrate
+        quality = integrate(args.crashes, args.vehicles, args.people, args.output_dir)
+        print(f"Integrated descriptive counts for {quality['crashes']:,} crashes")
     else:
         report = train_daily_risk(
             args.crashes,

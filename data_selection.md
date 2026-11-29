@@ -14,7 +14,7 @@ Our core question is:
 **Which combinations of temporal, environmental, roadway, and geographic factors are associated with injuries in Chicago traffic crashes?**
 
 ## 2. Data Sources
-We select three related datasets published through the City of Chicago Data Portal. We will use the following data:
+The injury analysis uses three related datasets published through the City of Chicago Data Portal. A separate daily crash-frequency estimate also uses traffic-count and community-boundary data:
 
 - Historical Chicago traffic crash records including crash dates, times and locations.
 
@@ -27,6 +27,8 @@ Dataset 1: ([Chicago Traffic Crashes - Crashes](https://data.cityofchicago.org/T
 Dataset 2: ([Chicago Traffic Crashes - Vehicles](https://data.cityofchicago.org/Transportation/Traffic-Crashes-Vehicles/68nd-jvt3/about_data))
 
 Dataset 3: ([Chicago Traffic Crashes - People](https://data.cityofchicago.org/Transportation/Traffic-Crashes-People/u6pd-qa9d/about_data))
+Dataset 4: ([Average Daily Traffic Counts](https://data.cityofchicago.org/Transportation/Average-Daily-Traffic-Counts/gc7y-n4xa))
+Dataset 5: ([Community Area Boundaries](https://data.cityofchicago.org/Facilities-Geographic-Boundaries/Boundaries-Community-Areas/igwz-8jzy))
 
 Licensing and access: The data is publicly accessible for analysis via Chicago Data Portal API, the portal allows public viewing and CSV downloads, and the portal's dataset licensing information refers users to the City's Terms of Use.
 
@@ -138,4 +140,8 @@ This project will analyze traffic crash data from multiple datasets detailing va
 8. **Computational constraints:** Free cloud resources may impose runtime, memory or usage limits.
 
 **Possible effect on the project:** Full-data joins or training may be slow or restricted.
+
+9. **Partial traffic-count coverage:** Average daily traffic counts represent monitored road segments and are 30-day rolling averages, not complete neighborhood vehicle exposure.
+
+**Possible effect on the project:** The daily model is a monitor-based proxy and must not be interpreted as a complete neighborhood crash probability or citywide exposure-adjusted rate.
 

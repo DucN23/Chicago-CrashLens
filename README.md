@@ -22,7 +22,7 @@ Download a snapshot of the City of Chicago crash dataset (starting at the
 citywide-coverage period described in the data plan):
 
 ```bash
-python -m crashlens download --start-date 2018-01-01
+python -m crashlens download --start-date 2018-01-01 --end-date 2026-01-01
 ```
 
 The download is paginated through the public Chicago Data Portal API. It writes
@@ -34,6 +34,7 @@ Build the analysis table and train/evaluate both models:
 
 ```bash
 python -m crashlens prepare
+python -m crashlens analyze
 python -m crashlens train
 ```
 
@@ -110,18 +111,41 @@ The city notes that data accuracy and consistency are higher from May 2026.
 Forecasts should therefore be interpreted as relative estimates for areas with
 observed monitor coverage, not comprehensive neighborhood safety probabilities.
 
-The People and Vehicles datasets are identified in `data_selection.md` as
-possible enrichment sources. This first reproducible baseline intentionally
-uses the crash-level table only: joining person- or vehicle-level rows directly
-would duplicate crashes, and injury details in the People table could leak the
-outcome. Any later enrichment should aggregate those tables to one row per
-`crash_record_id` before joining and should exclude outcome-derived features.
+## People and Vehicles Dataset Integration
+
+The proposal names all three related datasets. The core injury classifiers intentionally use the crash-level table only. To complete the proposed three-dataset analysis, export CSV files from [Vehicles](https://data.cityofchicago.org/Transportation/Traffic-Crashes-Vehicles/68nd-jvt3/about_data) and [People](https://data.cityofchicago.org/Transportation/Traffic-Crashes-People/u6pd-qa9d/about_data), preferably filtered to your crash snapshot's dates. Save them as `data/raw/vehicles.csv` and `data/raw/people.csv` and run:
+
+```bash
+python -m crashlens integrate
+```
+
+This reads only crash identifiers in chunks, counts related records by ID, and left joins the counts without multiplying the crash rows. A missing match remains unknown. Outputs include join coverage and injury shares by number of related records. These are counts of records, not necessarily distinct people or motor vehicles; they are intentionally excluded from prediction because their availability before a crash is not established. This integration is separate from the classifier training pipeline.
+
+## Final outputs
+
+| Output | Contents |
+|---|---|
+| `data/processed/crashes_model.quality.json` | Preparation exclusions, unknown locations, source manifest |
+| `outputs/eda/summary.json` | Analysis period, sample size, injury prevalence, missingness |
+| `outputs/eda/by_*.csv` | Counts and injury shares by time, weather, roadway, location |
+| `outputs/eda/location_counts.csv` | High-count geographic cells |
+| `outputs/eda/location_injury_share.csv` | Injury-share ranking; minimum group size 100 by default |
+| `outputs/eda/time_weather_location.csv` | Joint time-band, weather and cell patterns |
+| `outputs/eda/*.png` | Hour, weather, year, geographic-cell charts |
+| `outputs/metrics.json` | Same-period classifier and majority-baseline evaluation |
+| `outputs/feature_importance.csv` | Held-out ROC-AUC permutation importance, 3 repeats, up to 5,000 rows |
+| `outputs/*.joblib` | Fitted injury-classifier pipelines |
+| `outputs/model_comparison.png` / `outputs/feature_importance.png` | Final evaluation figures |
+
+Review the generated metrics and figures before interpreting results. Run all commands against the same snapshot and use a fresh output directory or remove old generated outputs to avoid mixing runs. Class-weighted scores are not calibrated probabilities. The minimum group threshold reduces unstable rankings but does not establish statistical significance.
+
+The ZIP contains source code and tests only, not the raw or generated data. Real-data outputs must be generated on a network-enabled machine or using a locally exported snapshot. Synthetic unit test fixtures are not Chicago findings.
 
 ## Project layout
 
 ```text
-crashlens/       Download, preparation, modeling, and command-line code
-tests/           Focused pipeline tests
+crashlens/       Download, preparation, analysis, integration, modeling, and CLI code
+tests/           Pipeline, risk, and end-to-end workflow tests
 data/raw/        Downloaded source snapshot (not committed)
 data/processed/  Prepared modeling table (not committed)
 outputs/         Metrics and fitted models (not committed)

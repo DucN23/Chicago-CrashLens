@@ -16,7 +16,7 @@ python -m pip install -r requirements.txt
 
 On Windows, activate with `.venv\Scripts\activate`.
 
-## Run the starter pipeline
+## Run the pipeline
 
 Download a snapshot of the City of Chicago crash dataset (starting at the
 citywide-coverage period described in the data plan):

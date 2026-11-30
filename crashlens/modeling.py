@@ -12,6 +12,7 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
+    accuracy_score,
     average_precision_score,
     balanced_accuracy_score,
     confusion_matrix,
@@ -21,6 +22,8 @@ from sklearn.metrics import (
     roc_auc_score,
 )
 from sklearn.model_selection import train_test_split
+from sklearn.inspection import permutation_importance
+from sklearn.dummy import DummyClassifier
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder
 
@@ -61,6 +64,7 @@ def _score_model(model: Pipeline, features: pd.DataFrame, target: pd.Series) -> 
     predictions = model.predict(features)
     probabilities = model.predict_proba(features)[:, 1]
     return {
+        "accuracy": float(accuracy_score(target, predictions)),
         "roc_auc": float(roc_auc_score(target, probabilities)),
         "average_precision": float(average_precision_score(target, probabilities)),
         "balanced_accuracy": float(balanced_accuracy_score(target, predictions)),
@@ -71,6 +75,26 @@ def _score_model(model: Pipeline, features: pd.DataFrame, target: pd.Series) -> 
             target, predictions, labels=[0, 1]
         ).tolist(),
     }
+
+
+
+def _plot_evaluation(metrics: dict, importance: pd.DataFrame, output_dir: Path) -> None:
+    """Save model comparison and permutation-importance plots."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    scores = pd.DataFrame({"majority_baseline": metrics["majority_baseline"], **metrics["models"]}).T
+    fields = ["accuracy", "balanced_accuracy", "precision", "recall", "f1", "roc_auc", "average_precision"]
+    score_table = scores[fields].rename_axis("model").reset_index()
+    fig, ax = plt.subplots(figsize=(11, 5), layout='constrained')
+    score_table.set_index('model')[fields].astype(float).T.plot.bar(ax=ax, rot=25)
+    ax.set_ylim(0, 1.05); ax.set_ylabel('Score'); ax.set_title('Chronological holdout: model comparison')
+    fig.savefig(output_dir / 'model_comparison.png', dpi=150); plt.close(fig)
+    fig, ax = plt.subplots(figsize=(9, 6), layout='constrained')
+    importance.pivot(index='feature', columns='model', values='mean_auc_drop').plot.barh(ax=ax)
+    ax.axvline(0, color='black', linewidth=.8); ax.set_xlabel('ROC-AUC drop after shuffling'); ax.set_title('Held-out permutation importance')
+    fig.savefig(output_dir / 'feature_importance.png', dpi=150); plt.close(fig)
 
 
 def train_and_evaluate(
@@ -153,12 +177,29 @@ def train_and_evaluate(
         "models": {},
     }
 
+    dummy = DummyClassifier(strategy="most_frequent").fit(x_train, y_train)
+    report["majority_baseline"] = _score_model(dummy, x_test, y_test)
+    if len(x_test) > 5000:
+        x_imp, _, y_imp, _ = train_test_split(x_test, y_test, train_size=5000,
+                                               stratify=y_test, random_state=42)
+    else:
+        x_imp, y_imp = x_test, y_test
+    importance_rows = []
+    report["importance"] = {"method": "held-out permutation, ROC-AUC drop", "rows": len(x_imp), "repeats": 3}
     for name, model in models.items():
         model.fit(x_train, y_train)
         report["models"][name] = _score_model(model, x_test, y_test)
         joblib.dump(model, output_dir / f"{name}.joblib")
+        importance = permutation_importance(model, x_imp, y_imp, scoring="roc_auc",
+                                            n_repeats=3, random_state=42, n_jobs=1)
+        for feature, mean, std in zip(FEATURE_COLUMNS, importance.importances_mean, importance.importances_std):
+            importance_rows.append({"model": name, "feature": feature,
+                                    "mean_auc_drop": float(mean), "std_auc_drop": float(std)})
+    importance_table = pd.DataFrame(importance_rows)
+    importance_table.to_csv(output_dir / "feature_importance.csv", index=False)
 
     with (output_dir / "metrics.json").open("w", encoding="utf-8") as report_file:
         json.dump(report, report_file, indent=2)
         report_file.write("\n")
+    _plot_evaluation(report, importance_table, output_dir)
     return report

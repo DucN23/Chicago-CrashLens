@@ -140,7 +140,7 @@ def prepare_crashes(input_path: Path, output_path: Path) -> int:
 
     latitude = pd.to_numeric(data["latitude"], errors="coerce").round(2)
     longitude = pd.to_numeric(data["longitude"], errors="coerce").round(2)
-    has_location = latitude.notna(41.60, 42.10) & longitude.notna(-88.0, -87.40)
+    has_location = latitude.between(41.60, 42.10) & longitude.between(-88.0, -87.40)
     prepared["location_cell"] = "Unknown"
     prepared.loc[has_location, "location_cell"] = (
         latitude.loc[has_location].astype(str)

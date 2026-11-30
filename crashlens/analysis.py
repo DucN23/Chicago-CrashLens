@@ -66,7 +66,7 @@ def analyze(input_path: Path, output_dir: Path, min_group: int = 100):
                 if not table.empty:
                     sc = ax.scatter(table.lon, table.lat, c=table[val] * (100 if val == "injury_share" else 1), cmap="viridis", s=18, marker="s")
                     fig.colorbar(sc, ax=ax, label="Injury share (%)" if val == "injury_share" else "Crashes")
-                ax.set-title(title); ax.set_xlabel("Longitude"); ax.set_ylabel("Latitude"); ax.set_aspect("equal")
+                ax.set_title(title); ax.set_xlabel("Longitude"); ax.set_ylabel("Latitude"); ax.set_aspect("equal")
             fig.suptitle("Approximate location cells")
             fig.savefig(output_dir / "location_patterns.png", dpi=300)
             plt.close(fig)

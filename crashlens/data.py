@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import csv
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -67,7 +67,8 @@ def download_crashes(
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     rows_written = 0
-    with output_path.open("w", newline="", encoding="utf-8") as output_file:
+    partial_path = output_path.with_suffix(output_path.suffix + ".part")
+    with partial_path.open("w", newline="", encoding="utf-8") as output_file:
         writer = csv.DictWriter(output_file, fieldnames=SOURCE_COLUMNS)
         writer.writeheader()
         offset = 0
@@ -88,6 +89,13 @@ def download_crashes(
                 if len(page) < page_size:
                     break
 
+    partial_path.replace(output_path)
+    output_path.with_suffix(".source.json").write_text(json.dumps({
+            "dataset_id": DATASET_ID, "url": API_URL, "downloaded_at_utc": datetime.now(timezone.utc).isoformat(),
+            "start_date": start_date, "exclusive_end_date": end_date, "rows": rows_written,
+            "bytes": output_path.stat().st_size,
+        }, indent=2), encoding="utf-8")
+
     return rows_written
 
 
@@ -99,12 +107,16 @@ def prepare_crashes(input_path: Path, output_path: Path) -> int:
     if missing:
         raise ValueError(f"Input CSV is missing required columns: {', '.join(missing)}")
 
-    crash_date = pd.to_datetime(data["crash_date"], errors="coerce", utc=True)
+    raw_rows = len(data)
+    data["crash_record_id"] = data["crash_record_id"].astype("string").str.strip().replace("", pd.NA)
+    crash_date = pd.to_datetime(data["crash_date"], errors="coerce", format="mixed")
     injuries_total = pd.to_numeric(data["injuries_total"], errors="coerce")
-    valid_target = injuries_total.notna() & injuries_total.ge(0) & crash_date.notna()
+    valid_target = injuries_total.notna() & injuries_total.ge(0) & injuries_total.mod(1).eq(0) & crash_date.notna() & data["crash_record_id"].notna()
     data = data.loc[valid_target].copy()
-    crash_date = crash_date.loc[valid_target]
-    injuries_total = injuries_total.loc[valid_target]
+    before_dedup = len(data)
+    data = data.drop_duplicates("crash_record_id", keep="first")
+    crash_date = crash_date.loc[data.index]
+    injuries_total = injuries_total.loc[data.index]
 
     prepared = pd.DataFrame(index=data.index)
     prepared["crash_date"] = crash_date
@@ -114,6 +126,8 @@ def prepare_crashes(input_path: Path, output_path: Path) -> int:
     prepared["posted_speed_limit"] = pd.to_numeric(
         data["posted_speed_limit"], errors="coerce"
     )
+
+    prepared["posted_speed_limit"] = prepared["posted_speed_limit"].where(prepared["posted_speed_limit"].between(1, 100))
 
     for column in (
         "weather_condition",
@@ -126,7 +140,7 @@ def prepare_crashes(input_path: Path, output_path: Path) -> int:
 
     latitude = pd.to_numeric(data["latitude"], errors="coerce").round(2)
     longitude = pd.to_numeric(data["longitude"], errors="coerce").round(2)
-    has_location = latitude.notna() & longitude.notna()
+    has_location = latitude.notna(41.60, 42.10) & longitude.notna(-88.0, -87.40)
     prepared["location_cell"] = "Unknown"
     prepared.loc[has_location, "location_cell"] = (
         latitude.loc[has_location].astype(str)
@@ -138,4 +152,16 @@ def prepare_crashes(input_path: Path, output_path: Path) -> int:
     prepared = prepared[["crash_date", *FEATURE_COLUMNS, TARGET_COLUMN]]
     output_path.parent.mkdir(parents=True, exist_ok=True)
     prepared.to_csv(output_path, index=False)
+    quality = {
+            "raw_rows": raw_rows, "prepared_rows": len(prepared),
+            "invalid_id_date_or_target_rows": raw_rows - before_dedup,
+            "duplicate_crash_ids_removed": before_dedup - len(prepared),
+            "unknown_location_rows": int((prepared["location_cell"] == "Unknown").sum()),
+            "missing_or_invalid_speed_rows": int(prepared["posted_speed_limit"].isna().sum()),
+            "source_file_bytes": input_path.stat().st_size,
+        }
+    source_metadata = input_path.with_suffix(".source.json")
+    if source_metadata.exists():
+        quality["source_metadata"] = json.loads(source_metadata.read_text(encoding="utf-8"))
+    output_path.with_suffix(".quality.json").write_text(json.dumps(quality, indent=2), encoding="utf-8")
     return len(prepared)

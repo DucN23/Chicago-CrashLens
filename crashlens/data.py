@@ -9,6 +9,7 @@ from typing import Any
 
 import pandas as pd
 import requests
+import json
 
 DATASET_ID = "85ca-t3if"
 API_URL = f"https://data.cityofchicago.org/resource/{DATASET_ID}.json"

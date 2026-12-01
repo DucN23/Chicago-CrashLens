@@ -18,17 +18,40 @@ On Windows, activate with `.venv\Scripts\activate`.
 
 ## Run the pipeline
 
-Download a snapshot of the City of Chicago crash dataset (starting at the
-citywide-coverage period described in the data plan):
+Download snapshots of the Crashes, Vehicles, and People datasets from the
+City of Chicago Data Portal:
 
 ```bash
 python -m crashlens download --start-date 2018-01-01 --end-date 2026-01-01
 ```
 
-The download is paginated through the public Chicago Data Portal API. It writes
-only the fields used for this crash-level baseline to `data/raw/crashes.csv`.
-For a smaller test run, supply `--end-date YYYY-MM-DD`. The API data can be
-amended over time; record the date of your download when reporting results.
+By default, `download` retrieves all three datasets. The Crashes dataset is
+saved to `data/raw/crashes.csv`, and the related datasets are saved to
+`data/raw/vehicles.csv` and `data/raw/people.csv`. The related downloader
+uses the date filters recorded in the crash snapshot's source manifest and
+retrieves only the record identifier, crash identifier, and crash date.
+
+If downloaded Crashes and only need Vehicles and People, run:
+
+```bash
+python -m crashlens download --related-only
+```
+
+This requires both `data/raw/crashes.csv` and `data/raw/crashes.source.json`
+and does not download Crashes again. To download only Crashes, use:
+
+```bash
+python -m crashlens download --crashes-only --start-date 2018-01-01 --end-date 2026-01-01
+```
+
+The example uses complete calendar years 2018–2025; choose and document a
+different cutoff if needed. The end date is exclusive. A smaller page size
+reduces the size of individual API requests without changing the date range
+or intended record coverage. Related downloads use batches of at most 10,000
+records. Each completed download writes a `.source.json` manifest with its
+retrieval date, query window and row count. An interrupted download leaves a
+`.part` file; use only completed CSV files for analysis. The related downloader
+retries transient request failures but does not resume partial files
 
 Build the analysis table and train/evaluate both models:
 
@@ -56,7 +79,7 @@ discuss the precision/recall trade-off rather than relying on accuracy alone.
 
 Each command supports `--help` for paths and options.
 
-## Daily neighborhood crash-risk estimates
+## Daily neighborhood crash-risk estimates (optional)
 
 The injury classifiers above estimate injury likelihood **given that a crash was
 reported**. To estimate where and when reported crashes may be more frequent,
@@ -125,6 +148,8 @@ This reads only crash identifiers in chunks, counts related records by ID, and l
 
 | Output | Contents |
 |---|---|
+| `data/raw/{crashes,vehicles,people}.csv` | Downloaded dataset snapshots |
+| `data/raw/*.source.json` | Source metadata for completed downloads |
 | `data/processed/crashes_model.quality.json` | Preparation exclusions, unknown locations, source manifest |
 | `outputs/eda/summary.json` | Analysis period, sample size, injury prevalence, missingness |
 | `outputs/eda/by_*.csv` | Counts and injury shares by time, weather, roadway, location |
@@ -136,6 +161,9 @@ This reads only crash identifiers in chunks, counts related records by ID, and l
 | `outputs/feature_importance.csv` | Held-out ROC-AUC permutation importance, 3 repeats, up to 5,000 rows |
 | `outputs/*.joblib` | Fitted injury-classifier pipelines |
 | `outputs/model_comparison.png` / `outputs/feature_importance.png` | Final evaluation figures |
+| `outputs/integrated/related_crash_counts.csv` | Crash-level counts of related vehicle and person records |
+| `outputs/integrated/by_vehicle_records.csv` / `by_person_records.csv` | Injury shares by related-record counts |
+| `outputs/integrated/related_quality.json` | Integration coverage and source record counts |
 
 Review the generated metrics and figures before interpreting results. Run all commands against the same snapshot and use a fresh output directory or remove old generated outputs to avoid mixing runs. Class-weighted scores are not calibrated probabilities. The minimum group threshold reduces unstable rankings but does not establish statistical significance.
 

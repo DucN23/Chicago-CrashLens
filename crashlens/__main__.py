@@ -14,11 +14,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m crashlens")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    download = commands.add_parser("download", help="download crash records from Socrata")
+    download = commands.add_parser("download", help="download crashes, vehicles and people from Socrata")
     download.add_argument("--start-date", default="2018-01-01")
     download.add_argument("--end-date", help="exclusive end date, YYYY-MM-DD")
     download.add_argument("--page-size", type=int, default=50_000)
     download.add_argument("--output", type=Path, default=Path("data/raw/crashes.csv"))
+
+    download.add_argument("--related-only", action="store_true", help="download People and Vehicles using the existing crash snapshot dates")
+    download.add_argument("--crashes-only", action="store_true", help="download only Crashes")
 
     prepare = commands.add_parser("prepare", help="create the crash-level modeling table")
     prepare.add_argument("--input", type=Path, default=Path("data/raw/crashes.csv"))
@@ -85,8 +88,15 @@ def main() -> None:
 
     args = parser.parse_args()
     if args.command == "download":
-        count = download_crashes(args.output, args.start_date, args.end_date, args.page_size)
-        print(f"Saved {count:,} rows to {args.output}")
+        from crashlens.download_related import download_related, snapshot_dates
+        if args.related_only and args.crashes_only:
+            parser.error("--related-only and --crashes-only cannot be combined")
+        if not args.related_only:
+            count = download_crashes(args.output, args.start_date, args.end_date, args.page_size)
+            print(f"Saved {count:,} rows to {args.output}")
+        if not args.crashes_only:
+            start, end = snapshot_dates(args.output)
+            download_related(args.output.parent, start, end, min(args.page_size, 10_000))
     elif args.command == "prepare":
         count = prepare_crashes(args.input, args.output)
         print(f"Prepared {count:,} crash rows at {args.output}")

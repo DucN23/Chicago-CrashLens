@@ -145,7 +145,7 @@ def train_and_evaluate(
 
     models = {
         "logistic_regression": _build_pipeline(
-            LogisticRegression(max_iter=1_000, class_weight="balanced")
+            LogisticRegression(max_iter=3000, class_weight="balanced")
         ),
         "random_forest": _build_pipeline(
             RandomForestClassifier(

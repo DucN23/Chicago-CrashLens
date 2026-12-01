@@ -1,12 +1,45 @@
 # Chicago CrashLens
 
-CS 483 data-mining project exploring which time, weather, roadway, and location
-factors are associated with injury-related Chicago traffic crashes.
+Chicago CrashLens is a CS 483 data-mining project for analyzing and modeling
+traffic crashes reported by the Chicago Police Department. The project:
 
-## Set up
+- describes patterns in injury-related crashes;
+- compares logistic regression and random forest classifiers;
+- integrates vehicle and person record counts by crash ID for descriptive analysis; and
+- fits a separate, exposure-weighted daily crash-risk model for Chicago community areas.
 
-From this directory, create and activate a virtual environment, then install
-the dependencies:
+The injury models answer: **which crash characteristics are associated with an
+injury given that a crash was reported?** They do not estimate the probability
+that a crash occurs.
+
+## Data sources
+
+- [Chicago Traffic Crashes - Crashes](https://data.cityofchicago.org/Transportation/Traffic-Crashes-Crashes/85ca-t3if/about_data)
+- [Chicago Traffic Crashes - Vehicles](https://data.cityofchicago.org/Transportation/Traffic-Crashes-Vehicles/68nd-jvt3/about_data)
+- [Chicago Traffic Crashes - People](https://data.cityofchicago.org/Transportation/Traffic-Crashes-People/u6pd-qa9d/about_data)
+- [Average Daily Traffic Counts](https://data.cityofchicago.org/Transportation/Average-Daily-Traffic-Counts/gc7y-n4xa)
+- [Community Area Boundaries](https://data.cityofchicago.org/Facilities-Geographic-Boundaries/Boundaries-Community-Areas/igwz-8jzy)
+
+The source data is publicly available through the Chicago Data Portal. Reuse
+is subject to the City's Terms of Use.
+
+## Project workflow
+
+```text
+Crashes API
+    |
+    +--> prepare ---> descriptive EDA ---> injury model comparison
+    |
+    +--> Vehicles + People ---> aggregate by crash ID ---> descriptive integration
+
+Traffic counts + community boundaries + crashes
+    |
+    +--> daily community-area Poisson model + forecast
+```
+
+## Setup
+
+Run these commands from the `Chicago-CrashLens` directory:
 
 ```bash
 python3 -m venv .venv
@@ -14,46 +47,27 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
 
-On Windows, activate with `.venv\Scripts\activate`.
+On Windows, activate the environment with:
 
-## Run the pipeline
-
-Download snapshots of the Crashes, Vehicles, and People datasets from the
-City of Chicago Data Portal:
-
-```bash
-python -m crashlens download --start-date 2018-01-01 --end-date 2026-01-01
+```powershell
+.venv\Scripts\Activate.ps1
 ```
 
-By default, `download` retrieves all three datasets. The Crashes dataset is
-saved to `data/raw/crashes.csv`, and the related datasets are saved to
-`data/raw/vehicles.csv` and `data/raw/people.csv`. The related downloader
-uses the date filters recorded in the crash snapshot's source manifest and
-retrieves only the record identifier, crash identifier, and crash date.
+## Quick start
 
-If downloaded Crashes and only need Vehicles and People, run:
+Download a crash snapshot and the related vehicle and person records:
 
 ```bash
-python -m crashlens download --related-only
+python -m crashlens download \
+  --start-date 2018-01-01 \
+  --end-date 2026-01-01
 ```
 
-This requires both `data/raw/crashes.csv` and `data/raw/crashes.source.json`
-and does not download Crashes again. To download only Crashes, use:
+The end date is exclusive, so the example covers the complete 2018-2025
+calendar period. A custom end date can be supplied, but the same snapshot
+window should be used for all later steps.
 
-```bash
-python -m crashlens download --crashes-only --start-date 2018-01-01 --end-date 2026-01-01
-```
-
-The example uses complete calendar years 2018–2025; choose and document a
-different cutoff if needed. The end date is exclusive. A smaller page size
-reduces the size of individual API requests without changing the date range
-or intended record coverage. Related downloads use batches of at most 10,000
-records. Each completed download writes a `.source.json` manifest with its
-retrieval date, query window and row count. An interrupted download leaves a
-`.part` file; use only completed CSV files for analysis. The related downloader
-retries transient request failures but does not resume partial files
-
-Build the analysis table and train/evaluate both models:
+Prepare and analyze the crash-level data:
 
 ```bash
 python -m crashlens prepare
@@ -61,126 +75,179 @@ python -m crashlens analyze
 python -m crashlens train
 ```
 
-The prepared table is written to `data/processed/crashes_model.csv`. Training
-uses the earliest 80% of crashes for training and the latest 20% for testing,
-keeping identical crash timestamps on the same side of the split.
-By default, up to 100,000 training rows are sampled (stratified by outcome) to
-keep the random forest practical on a student computer; the test period is not
-sampled. Set `--max-train-rows 0` to use all training rows:
+Use `python -m crashlens <command> --help` to view paths and command options.
+
+## Download commands
+
+The default download fetches crashes, vehicles, and people:
+
+```bash
+python -m crashlens download --start-date 2018-01-01 --end-date 2026-01-01
+```
+
+Crashes are saved to `data/raw/crashes.csv`. Each completed CSV has a
+corresponding `.source.json` manifest containing the source URL, retrieval
+time, date window, and row count.
+
+For only a crash snapshot:
+
+```bash
+python -m crashlens download --crashes-only \
+  --start-date 2018-01-01 --end-date 2026-01-01
+```
+
+If a crash snapshot and `data/raw/crashes.source.json` already exist, download
+only the related datasets:
+
+```bash
+python -m crashlens download --related-only
+```
+
+Related downloads use the date window recorded in the crash source manifest.
+Interrupted crash downloads leave a `.part` file and resume when the same
+download command is run again. Use only completed CSV files for analysis.
+
+## Injury analysis and modeling
+
+The prepared table contains one row per valid, unique crash. The target is:
+
+```text
+injury_crash = 1 if injuries_total > 0, otherwise 0
+```
+
+The predictors are:
+
+- crash hour, day of week, and month;
+- posted speed limit;
+- weather, lighting, roadway surface, and intersection indicators; and
+- an approximately 1-km location cell derived from coordinates.
+
+Injury counts, severity fields, crash type, identifiers, and contributory
+causes are excluded to reduce outcome leakage. Unknown categories remain an
+explicit `"Unknown"` category. Numeric speed limits outside the accepted range
+are set to missing and then median-imputed using training data.
+
+Two class-weighted pipelines are trained:
+
+- logistic regression with one-hot preprocessing; and
+- random forest with 100 trees and a maximum depth of 18.
+
+The data is sorted by timestamp and split at the 80% timestamp boundary.
+Records earlier than that boundary form the training period; records on or
+after it form the held-out test period. Test rows are never included in
+training or preprocessing fit values.
+
+By default, training is sampled to at most 100,000 rows, stratified by the
+outcome, to keep the random forest practical. The test period is not sampled.
+Use all available training rows with:
 
 ```bash
 python -m crashlens train --max-train-rows 0
 ```
 
-Evaluation metrics and fitted pipelines are saved under `outputs/`. The report
-includes ROC-AUC, average precision, balanced accuracy, precision, recall, F1,
-and the confusion matrix. Compare the models on the same held-out period, and
-discuss the precision/recall trade-off rather than relying on accuracy alone.
+The evaluation reports accuracy, ROC-AUC, average precision, balanced
+accuracy, precision, recall, F1, and the confusion matrix. Because the target
+is imbalanced, the majority baseline and precision/recall trade-off should be
+considered in addition to accuracy.
 
-Each command supports `--help` for paths and options.
+## Vehicles and people integration
 
-## Daily neighborhood crash-risk estimates (optional)
+After exporting or downloading `vehicles.csv` and `people.csv`, run:
 
-The injury classifiers above estimate injury likelihood **given that a crash was
-reported**. To estimate where and when reported crashes may be more frequent,
-download Chicago's monitored traffic counts and community-area boundaries, then
-fit the separate exposure-weighted count model:
+```bash
+python -m crashlens integrate
+```
+
+The integration command:
+
+- reads both related files in chunks;
+- counts vehicle and person records per `crash_record_id`;
+- left joins the counts to unique crash records; and
+- writes descriptive injury-share tables.
+
+Missing joins are labeled unmatched, and source-row counts are retained in the
+quality report. These values are record counts, not established counts of
+distinct vehicles or people. Related-record counts are excluded from classifier
+training because their availability before a crash is not guaranteed.
+
+## Daily neighborhood crash-risk model
+
+The optional risk model uses monitored traffic counts and community-area
+boundaries to estimate the daily reported-crash count in areas with observed
+sensor coverage.
 
 ```bash
 python -m crashlens download-exposure
 python -m crashlens risk --forecast-days 30
 ```
 
-The exposure data contains daily 30-day-average vehicle counts for monitored
-road segments. The model multiplies each count by its segment length to estimate
-observed vehicle-kilometers, aggregates both exposure and reported crashes by
-community area and day, and fits a Poisson regression. It evaluates on the
-latest 20% of dates and writes held-out estimates, a 30-day forecast, metrics,
-and the fitted model under `outputs/risk/`. Forecasts assume each area's mean
-observed exposure over the latest 30 days stays constant. Forecast rows include
-an exposure-normalized rate and expected crash count; the modeled probability
-of at least one crash may be close to one in busy areas, so use the rate/count
-to compare relative hotspots.
+The exposure workflow:
 
-**Important limitation:** traffic counts cover monitored segments, not every
-road. The result is a partial-coverage proxy, not a citywide crash probability
-or an exposure-adjusted risk rate. Sensor coverage and underreporting may vary
-by area. See `risk_metrics.json` for coverage notes and data-quality counts.
+1. downloads 30-day-average traffic counts and Chicago community boundaries;
+2. multiplies each monitored segment's average vehicle count by segment length;
+3. aggregates exposure and crash counts by community area and date;
+4. fits an exposure-weighted Poisson regression; and
+5. evaluates the latest 20% of dates and forecasts 30 future days.
 
-## Modeling choices and interpretation
+For forecasts, the model holds each area's mean observed exposure over the
+latest 30 calendar days constant. Output includes expected crash counts,
+exposure-normalized rates, and the modeled probability of at least one crash.
 
-- One row represents one crash. The target is `injuries_total > 0`.
-- Predictors are crash hour, day of week, month, posted speed limit, weather,
-  lighting, roadway surface, intersection indicator, and an approximately
-  1-km location cell derived from coordinates.
-- Injury counts, severity fields, crash type, crash identifiers, and
-  contributory causes are excluded from predictors to avoid target leakage or
-  using information that may be determined during/after the crash.
-- Unknown categorical values are retained as an explicit category; missing
-  numeric speed limits are imputed from training data.
-- The logistic regression and random forest use class weights to account for
-  the minority injury class. The test period remains untouched during training.
+**Important limitation:** traffic counts cover monitored roadway segments, not
+all roads or all vehicle trips. This is a partial-coverage proxy, not a
+citywide crash probability or a complete exposure-adjusted safety ranking.
+Coverage and monitor quality differ across areas.
 
-The injury baseline estimates the likelihood of injury **conditional on a
-crash being reported**; it does not estimate the chance of a crash occurring.
-Its crash counts and injury shares by location are not exposure-adjusted because
-traffic volume and road-user exposure are not included. The records cover
-crashes reported to CPD, and weather/road information is officer-reported.
+## Outputs
 
-The separate daily neighborhood model uses Chicago's Average Daily Traffic
-Counts dataset for an exposure proxy. Those counts begin in 2022 in the queried
-data, are rolling 30-day averages, and only cover monitored roadway segments.
-The city notes that data accuracy and consistency are higher from May 2026.
-Forecasts should therefore be interpreted as relative estimates for areas with
-observed monitor coverage, not comprehensive neighborhood safety probabilities.
-
-## People and Vehicles Dataset Integration
-
-The proposal names all three related datasets. The core injury classifiers intentionally use the crash-level table only. To complete the proposed three-dataset analysis, export CSV files from [Vehicles](https://data.cityofchicago.org/Transportation/Traffic-Crashes-Vehicles/68nd-jvt3/about_data) and [People](https://data.cityofchicago.org/Transportation/Traffic-Crashes-People/u6pd-qa9d/about_data), preferably filtered to your crash snapshot's dates. Save them as `data/raw/vehicles.csv` and `data/raw/people.csv` and run:
-
-```bash
-python -m crashlens integrate
-```
-
-This reads only crash identifiers in chunks, counts related records by ID, and left joins the counts without multiplying the crash rows. A missing match remains unknown. Outputs include join coverage and injury shares by number of related records. These are counts of records, not necessarily distinct people or motor vehicles; they are intentionally excluded from prediction because their availability before a crash is not established. This integration is separate from the classifier training pipeline.
-
-## Final outputs
-
-| Output | Contents |
+| Path | Description |
 |---|---|
-| `data/raw/{crashes,vehicles,people}.csv` | Downloaded dataset snapshots |
-| `data/raw/*.source.json` | Source metadata for completed downloads |
-| `data/processed/crashes_model.quality.json` | Preparation exclusions, unknown locations, source manifest |
-| `outputs/eda/summary.json` | Analysis period, sample size, injury prevalence, missingness |
-| `outputs/eda/by_*.csv` | Counts and injury shares by time, weather, roadway, location |
-| `outputs/eda/location_counts.csv` | High-count geographic cells |
-| `outputs/eda/location_injury_share.csv` | Injury-share ranking; minimum group size 100 by default |
-| `outputs/eda/time_weather_location.csv` | Joint time-band, weather and cell patterns |
-| `outputs/eda/*.png` | Hour, weather, year, geographic-cell charts |
-| `outputs/metrics.json` | Same-period classifier and majority-baseline evaluation |
-| `outputs/feature_importance.csv` | Held-out ROC-AUC permutation importance, 3 repeats, up to 5,000 rows |
+| `data/raw/crashes.csv` | Downloaded crash snapshot |
+| `data/raw/vehicles.csv` | Downloaded vehicle records |
+| `data/raw/people.csv` | Downloaded person records |
+| `data/raw/traffic_counts.csv` | Downloaded monitored traffic counts |
+| `data/raw/community_areas.json` | Community-area boundary geometry |
+| `data/raw/*.source.json` | Download metadata and source windows |
+| `data/processed/crashes_model.csv` | Crash-level modeling table |
+| `data/processed/crashes_model.quality.json` | Preparation exclusions and quality counts |
+| `outputs/eda/summary.json` | Analysis period, row count, prevalence, and missingness |
+| `outputs/eda/by_*.csv` | Descriptive counts and injury shares |
+| `outputs/eda/*.png` | EDA charts |
+| `outputs/metrics.json` | Chronological classifier and baseline metrics |
 | `outputs/*.joblib` | Fitted injury-classifier pipelines |
-| `outputs/model_comparison.png` / `outputs/feature_importance.png` | Final evaluation figures |
-| `outputs/integrated/related_crash_counts.csv` | Crash-level counts of related vehicle and person records |
-| `outputs/integrated/by_vehicle_records.csv` / `by_person_records.csv` | Injury shares by related-record counts |
-| `outputs/integrated/related_quality.json` | Integration coverage and source record counts |
+| `outputs/feature_importance.csv` | Held-out permutation importance |
+| `outputs/model_comparison.png` | Classifier metric comparison |
+| `outputs/feature_importance.png` | Permutation-importance chart |
+| `outputs/integrated/` | Related-record counts and descriptive injury shares |
+| `outputs/risk/risk_metrics.json` | Risk-model holdout metrics and coverage notes |
+| `outputs/risk/risk_forecast.csv` | 30-day community-area forecast |
+| `outputs/risk/risk_holdout_predictions.csv` | Held-out area-day predictions |
+| `outputs/risk/daily_neighborhood_risk.joblib` | Fitted Poisson risk pipeline |
 
-Review the generated metrics and figures before interpreting results. Run all commands against the same snapshot and use a fresh output directory or remove old generated outputs to avoid mixing runs. Class-weighted scores are not calibrated probabilities. The minimum group threshold reduces unstable rankings but does not establish statistical significance.
+Generated outputs are not calibrated probability guarantees. Class weights
+improve minority-class training but do not convert model scores into reliable
+real-world probabilities. Review metrics and coverage data before interpreting
+results.
 
-The ZIP contains source code and tests only, not the raw or generated data. Real-data outputs must be generated on a network-enabled machine or using a locally exported snapshot. Synthetic unit test fixtures are not Chicago findings.
+## Tests
 
-## Project layout
-
-```text
-crashlens/       Download, preparation, analysis, integration, modeling, and CLI code
-tests/           Pipeline, risk, and end-to-end workflow tests
-data/raw/        Downloaded source snapshot (not committed)
-data/processed/  Prepared modeling table (not committed)
-outputs/         Metrics and fitted models (not committed)
-```
-
-## Test
+Run the unit and end-to-end workflow tests with:
 
 ```bash
 python -m unittest discover -s tests
 ```
+
+## Interpretation and limitations
+
+- Records cover crashes reported to the Chicago Police Department and may not
+  represent every crash or agency jurisdiction.
+- Weather, lighting, surface, and location fields are recorded measurements
+  that may contain reporting errors or missing values.
+- Crash counts and injury shares are not exposure-adjusted unless the separate
+  traffic-count model is used.
+- Results describe historical associations and are not causal claims.
+- The separate traffic-count model has sparse, monitored-segment coverage and
+  should be interpreted as a relative partial-coverage estimate.
+
+See [EDA.md](EDA.md) for the exploratory findings and [data_selection.md](data_selection.md)
+for the original project data-selection plan.

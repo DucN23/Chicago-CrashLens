@@ -41,6 +41,10 @@ def download_related(output_dir: Path, start_date: str, end_date: str | None,
             partial = path.with_suffix('.csv.part')
             url = f'https://data.cityofchicago.org/resource/{dataset}.json'
             fields = [key, 'crash_record_id', 'crash_date']
+            if name == "vehicles":
+                fields += ["vehicle_year", "num_passengers", "vehicle_type", "make"]
+            else: 
+                fields += ["age", "person_type", "sex", "injury_classification"]
             last = None
             count = 0
             with partial.open('w', newline='', encoding='utf-8') as handle:

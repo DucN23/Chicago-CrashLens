@@ -9,6 +9,7 @@ from typing import Any
 
 import pandas as pd
 import requests
+import time
 import json
 
 DATASET_ID = "85ca-t3if"
@@ -49,16 +50,26 @@ def download_crashes(
     end_date: str | None = None,
     page_size: int = PAGE_SIZE,
 ) -> int:
-    """Download selected crash fields in stable, offset-paginated API batches."""
+    """Download crash records, resuming an existing partial file."""
     start = date.fromisoformat(start_date)
+
     if end_date and date.fromisoformat(end_date) <= start:
         raise ValueError("end_date must be later than start_date")
-    if page_size < 1 or page_size > PAGE_SIZE:
-        raise ValueError(f"page_size must be between 1 and {PAGE_SIZE}")
 
-    where_parts = [f"crash_date >= '{start_date}T00:00:00'"]
+    if not 1 <= page_size <= PAGE_SIZE:
+        raise ValueError(
+            f"page_size must be between 1 and {PAGE_SIZE}"
+        )
+
+    where_parts = [
+        f"crash_date >= '{start_date}T00:00:00'"
+    ]
+
     if end_date:
-        where_parts.append(f"crash_date < '{end_date}T00:00:00'")
+        where_parts.append(
+            f"crash_date < '{end_date}T00:00:00'"
+        )
+
     params = {
         "$select": ",".join(SOURCE_COLUMNS),
         "$where": " AND ".join(where_parts),
@@ -67,35 +78,157 @@ def download_crashes(
     }
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    partial_path = output_path.with_suffix(
+        output_path.suffix + ".part"
+    )
+
     rows_written = 0
-    partial_path = output_path.with_suffix(output_path.suffix + ".part")
-    with partial_path.open("w", newline="", encoding="utf-8") as output_file:
-        writer = csv.DictWriter(output_file, fieldnames=SOURCE_COLUMNS)
-        writer.writeheader()
-        offset = 0
+    resume = partial_path.exists() and partial_path.stat().st_size > 0
+
+    # Count previously downloaded rows before opening for append.
+    if resume:
+        with partial_path.open(
+            "r", newline="", encoding="utf-8"
+        ) as existing:
+            reader = csv.DictReader(existing)
+
+            if reader.fieldnames != SOURCE_COLUMNS:
+                raise ValueError(
+                    "Partial file has unexpected columns"
+                )
+
+            for row in reader:
+                if None in row or any(
+                    value is None for value in row.values()
+                ):
+                    raise ValueError(
+                        "Partial file contains an incomplete row"
+                    )
+
+                rows_written += 1
+
+        print(
+            f"Resuming after {rows_written:,} records",
+            flush=True
+        )
+
+    mode = "a" if resume else "w"
+    offset = rows_written
+
+    # Keep the file open throughout the entire download.
+    with partial_path.open(
+        mode, newline="", encoding="utf-8"
+    ) as output_file:
+        writer = csv.DictWriter(
+            output_file,
+            fieldnames=SOURCE_COLUMNS
+        )
+
+        if not resume:
+            writer.writeheader()
+
         with requests.Session() as session:
             while True:
-                page_params = {**params, "$offset": offset}
-                response = session.get(API_URL, params=page_params, timeout=120)
-                response.raise_for_status()
-                page: Any = response.json()
-                if not isinstance(page, list):
-                    raise ValueError("Chicago Data Portal returned an unexpected response")
+                page_params = {
+                    **params,
+                    "$offset": offset
+                }
+
+                # Retry the complete request, including response reading.
+                for attempt in range(6):
+                    try:
+                        response = session.get(
+                            API_URL,
+                            params=page_params,
+                            timeout=(20, 180)
+                        )
+
+                        response.raise_for_status()
+                        page = response.json()
+
+                        if not isinstance(page, list):
+                            raise ValueError(
+                                "Unexpected response: expected a list"
+                            )
+
+                        # Validate before writing any rows from this page.
+                        if any(
+                            not isinstance(row, dict)
+                            or not row.get("crash_record_id")
+                            or set(row) - set(SOURCE_COLUMNS)
+                            for row in page
+                        ):
+                            raise ValueError(
+                                "Response contains unexpected records"
+                            )
+
+                        break
+
+                    except (
+                        requests.exceptions.RequestException,
+                        ValueError
+                    ) as error:
+                        if attempt == 5:
+                            print(
+                                "Download stopped. Saved records remain "
+                                f"in {partial_path}",
+                                flush=True
+                            )
+                            raise
+
+                        delay = min(60, 2 ** (attempt + 1))
+
+                        print(
+                            f"Request failed: {error}\n"
+                            f"Retrying in {delay} seconds...",
+                            flush=True
+                        )
+
+                        time.sleep(delay)
+
                 if not page:
                     break
+
                 writer.writerows(page)
+                output_file.flush()
+
                 rows_written += len(page)
                 offset += len(page)
-                print(f"Downloaded {rows_written:,} crash records", flush=True)
+
+                print(
+                    f"Downloaded {rows_written:,} crash records",
+                    flush=True
+                )
+
                 if len(page) < page_size:
                     break
 
+    # Finalize only after the download finishes successfully.
     partial_path.replace(output_path)
-    output_path.with_suffix(".source.json").write_text(json.dumps({
-            "dataset_id": DATASET_ID, "url": API_URL, "downloaded_at_utc": datetime.now(timezone.utc).isoformat(),
-            "start_date": start_date, "exclusive_end_date": end_date, "rows": rows_written,
-            "bytes": output_path.stat().st_size,
-        }, indent=2), encoding="utf-8")
+
+    metadata = {
+        "dataset_id": DATASET_ID,
+        "url": API_URL,
+        "downloaded_at_utc": datetime.now(
+            timezone.utc
+        ).isoformat(),
+        "start_date": start_date,
+        "exclusive_end_date": end_date,
+        "rows": rows_written,
+        "bytes": output_path.stat().st_size,
+    }
+
+    output_path.with_suffix(".source.json").write_text(
+        json.dumps(metadata, indent=2),
+        encoding="utf-8"
+    )
+
+    print(
+        f"Finished: saved {rows_written:,} crash records "
+        f"to {output_path}",
+        flush=True
+    )
 
     return rows_written
 
